@@ -72,17 +72,27 @@ parse twice. Parameter names are the C++ ones in camelCase (`query`, `kind`, `pa
 `edgeType`, `sinceSnapshot`).
 
 **Without the editor** (another agent holds it, Codex/Cursor, a subagent, CI): the read-only CLI
-opens the same database with stock Python and prints the same envelope.
+opens the same database with stock Python and prints the same envelope. `<plugin dir>` below is the
+plugin's folder, the one holding `GameIQ.uplugin`: it is named after the clone (often
+`Plugins/UnrealGameIQ`), so find it rather than assume `Plugins/GameIQ`. The project's agent guide
+(`GameIQ.GenerateAgentConfig`) has these commands with the real folder filled in.
 
 ```
-python Plugins/GameIQ/scripts/gameiq_query.py search "reload ammo" --kind blueprint
-python Plugins/GameIQ/scripts/gameiq_query.py references asset:/Game/Audio/VO_REX_01 --direction in
-python Plugins/GameIQ/scripts/gameiq_query.py stats unused
-python Plugins/GameIQ/scripts/gameiq_query.py changes HEAD~3
-python Plugins/GameIQ/scripts/gameiq_query.py doctor
+<plugin dir>/scripts/gameiq_query.cmd search "reload ammo" --kind blueprint
+<plugin dir>/scripts/gameiq_query.cmd references asset:/Game/Audio/VO_REX_01 --direction in
+<plugin dir>/scripts/gameiq_query.cmd stats unused
+<plugin dir>/scripts/gameiq_query.cmd changes HEAD~3
+<plugin dir>/scripts/gameiq_query.cmd doctor
 ```
 
-Never `grep -a` the database file.
+The `.cmd` wrapper (PowerShell, Git Bash; cmd.exe wants backslashes) and `sh <plugin dir>/scripts/gameiq_query.sh`
+(Linux, macOS) find a Python 3 by themselves: `GAMEIQ_PYTHON`, `python`, `python3`, `py -3`, then the
+engine's bundled `Engine/Binaries/ThirdParty/Python3/<platform>` interpreter (engine from the
+`.uproject`'s `EngineAssociation`, or the engine the plugin sits in). `python <plugin dir>/scripts/gameiq_query.py`
+works wherever a Python 3.8+ is on PATH.
+
+Never `grep -a` the database file. The project may git-ignore the plugin folder (a nested clone):
+`rg --no-ignore <pattern> <plugin dir>` searches its source.
 
 ## The 16 tools (toolset `GameIQ.GameIQService`)
 

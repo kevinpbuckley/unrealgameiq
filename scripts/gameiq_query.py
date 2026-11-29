@@ -6,16 +6,20 @@ agent holds the editor at a time. This script opens <Project>/.gameiq/index.db R
 Python standard library (sqlite3 ships FTS5 and JSON1) and prints the same JSON envelope the
 toolset returns: {"result": ..., "index": {...freshness...}}.
 
-    python Plugins/GameIQ/scripts/gameiq_query.py search "reload ammo" --kind blueprint
-    python Plugins/GameIQ/scripts/gameiq_query.py entity asset:/Game/UI/WBP_Hud
-    python Plugins/GameIQ/scripts/gameiq_query.py references asset:/Game/Audio/VO_REX_01 --direction in
-    python Plugins/GameIQ/scripts/gameiq_query.py children asset:/Game/Maps/L_Main --class Light
-    python Plugins/GameIQ/scripts/gameiq_query.py impact cpp:CaseSubsystem
-    python Plugins/GameIQ/scripts/gameiq_query.py stats unused
-    python Plugins/GameIQ/scripts/gameiq_query.py stats largest:Texture2D
-    python Plugins/GameIQ/scripts/gameiq_query.py changes HEAD~3            # since a commit, a snapshot id or an ISO time
-    python Plugins/GameIQ/scripts/gameiq_query.py doctor
-    python Plugins/GameIQ/scripts/gameiq_query.py sql "SELECT kind, COUNT(*) FROM entities GROUP BY kind"
+    python <plugin dir>/scripts/gameiq_query.py search "reload ammo" --kind blueprint
+    python <plugin dir>/scripts/gameiq_query.py entity asset:/Game/UI/WBP_Hud
+    python <plugin dir>/scripts/gameiq_query.py references asset:/Game/Audio/VO_REX_01 --direction in
+    python <plugin dir>/scripts/gameiq_query.py children asset:/Game/Maps/L_Main --class Light
+    python <plugin dir>/scripts/gameiq_query.py impact cpp:CaseSubsystem
+    python <plugin dir>/scripts/gameiq_query.py stats unused
+    python <plugin dir>/scripts/gameiq_query.py stats largest:Texture2D
+    python <plugin dir>/scripts/gameiq_query.py changes HEAD~3            # since a commit, a snapshot id or an ISO time
+    python <plugin dir>/scripts/gameiq_query.py doctor
+    python <plugin dir>/scripts/gameiq_query.py sql "SELECT kind, COUNT(*) FROM entities GROUP BY kind"
+
+<plugin dir> is the folder holding GameIQ.uplugin (named after the clone, often Plugins/UnrealGameIQ).
+No python on PATH? scripts/gameiq_query.cmd (Windows) and scripts/gameiq_query.sh (Linux, macOS) find
+an interpreter themselves, down to the Unreal Engine's bundled Python.
 
 The project is found by walking up from the current directory to the first folder holding
 .gameiq/index.db; pass --project <dir> or --db <path> to point elsewhere. Nothing is ever written.
@@ -519,6 +523,13 @@ def walk_files(root, exts):
     """Mirror of GameIQWalk::WalkFiles (dot-dirs, worktrees, build output and config excludes skipped)."""
     root = Path(root)
     excludes = ["Plugins/GameIQ"] + [str(e).replace("\\", "/").rstrip() for e in load_config(root).get("exclude", [])]
+    own = Path(__file__).resolve().parent.parent  # the plugin folder, whatever the clone named it (issue #40)
+    try:
+        own_rel = own.relative_to(root.resolve()).as_posix()
+        if own_rel.lower() != "plugins/gameiq":
+            excludes.append(own_rel)
+    except ValueError:
+        pass
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = Path(dirpath).relative_to(root).as_posix()

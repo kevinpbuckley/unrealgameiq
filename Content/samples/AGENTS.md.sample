@@ -62,15 +62,26 @@ layer `Search` **requires** `kind` (pass `""` for all kinds) and `References` re
 `kind`. Results arrive as `{"returnValue": "<json string>"}` — parse twice.
 
 **Without the editor** (another agent holds it; Codex, Cursor, a subagent): the read-only CLI answers
-the same queries from `.gameiq/index.db` with stock Python — never `grep -a` the database:
+the same queries from `.gameiq/index.db` — never `grep -a` the database. The plugin's folder is
+`<plugin dir>` (the one holding `GameIQ.uplugin`; it is named after the clone, so do not assume
+`Plugins/GameIQ`). Run these from the project root in PowerShell or Git Bash; the wrapper finds a
+Python 3 by itself (`python`, `python3`, `py -3`, then the engine's bundled Python):
 
 ```
-python Plugins/GameIQ/scripts/gameiq_query.py search "player input" --kind blueprint
-python Plugins/GameIQ/scripts/gameiq_query.py references <id> --direction in
-python Plugins/GameIQ/scripts/gameiq_query.py stats unused
-python Plugins/GameIQ/scripts/gameiq_query.py changes HEAD~3
-python Plugins/GameIQ/scripts/gameiq_query.py doctor
+<plugin dir>/scripts/gameiq_query.cmd search "player input" --kind blueprint
+<plugin dir>/scripts/gameiq_query.cmd references <id> --direction in
+<plugin dir>/scripts/gameiq_query.cmd stats unused
+<plugin dir>/scripts/gameiq_query.cmd changes HEAD~3
+<plugin dir>/scripts/gameiq_query.cmd doctor
 ```
+
+- Linux and macOS: `sh <plugin dir>/scripts/gameiq_query.sh doctor` (same arguments). In cmd.exe
+  write the wrapper's path with backslashes.
+- Any Python 3.8+ also runs the script directly: `python <plugin dir>/scripts/gameiq_query.py doctor`.
+  No `python` on PATH? Use the engine's: `& "<engine python>" <plugin dir>/scripts/gameiq_query.py doctor`
+  (PowerShell; drop the `& ` in bash or cmd). Set `GAMEIQ_PYTHON` to make the wrappers use a given interpreter.
+- The project may git-ignore the plugin folder (a nested clone), and then `rg` skips it: search the
+  plugin's own source with `rg --no-ignore <pattern> <plugin dir>`.
 
 ## Entity kinds and id formats
 

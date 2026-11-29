@@ -1,0 +1,3 @@
+# Batch files need CRLF (cmd.exe mis-parses labels in LF files); shell scripts need LF.
+*.cmd text eol=crlf
+*.sh text eol=lf
