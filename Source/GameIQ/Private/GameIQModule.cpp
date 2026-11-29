@@ -39,6 +39,7 @@ static FString FindGameIQPluginDir()
 
 	TArray<FString> SearchPaths;
 	SearchPaths.Add(FPaths::ProjectPluginsDir() / TEXT("GameIQ"));
+	SearchPaths.Add(FPaths::ProjectPluginsDir() / TEXT("UnrealGameIQ"));
 	SearchPaths.Add(FPaths::ProjectPluginsDir() / TEXT("unrealgameiq") / TEXT("plugin") / TEXT("GameIQ"));
 	SearchPaths.Add(FPaths::EnginePluginsDir() / TEXT("Marketplace") / TEXT("GameIQ"));
 	SearchPaths.Add(FPaths::EnginePluginsDir() / TEXT("GameIQ"));
@@ -53,6 +54,74 @@ static FString FindGameIQPluginDir()
 	}
 
 	return FString();
+}
+
+/**
+ * The plugin folder as an agent types it from the project root: project-relative with forward slashes
+ * when it lies under the project ("Plugins/UnrealGameIQ": the folder is named after the clone, so
+ * never assume "Plugins/GameIQ", issue #40), else the absolute path.
+ */
+static FString GameIQAgentPluginDir(const FString& PluginDir, const FString& ProjectRoot)
+{
+	FString Full = FPaths::ConvertRelativePathToFull(PluginDir);
+	FPaths::NormalizeDirectoryName(Full);
+	FString Rel = Full;
+	if (FPaths::MakePathRelativeTo(Rel, *(ProjectRoot / TEXT(""))) && FPaths::IsRelative(Rel) && !Rel.StartsWith(TEXT("..")))
+	{
+		FPaths::NormalizeDirectoryName(Rel);
+		return Rel;
+	}
+	return Full;
+}
+
+/** The engine's bundled Python 3: the fallback interpreter when none is on PATH (issue #40). */
+static FString GameIQEnginePython()
+{
+#if PLATFORM_WINDOWS
+	const TCHAR* Relative = TEXT("Binaries/ThirdParty/Python3/Win64/python.exe");
+#elif PLATFORM_MAC
+	const TCHAR* Relative = TEXT("Binaries/ThirdParty/Python3/Mac/bin/python3");
+#else
+	const TCHAR* Relative = TEXT("Binaries/ThirdParty/Python3/Linux/bin/python3");
+#endif
+	FString Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::EngineDir(), Relative));
+	FPaths::NormalizeFilename(Path);
+	return Path;
+}
+
+/**
+ * Replace every Token in Text with Value. A value with a space is quoted together with the rest of
+ * the path it starts ("<plugin dir>/scripts/x.py" -> "\"C:/A B/GameIQ/scripts/x.py\""), unless the
+ * token is already inside quotes in the sample.
+ */
+static void ReplaceAgentGuideToken(FString& Text, const TCHAR* Token, const FString& Value)
+{
+	if (!Value.Contains(TEXT(" ")))
+	{
+		Text.ReplaceInline(Token, *Value, ESearchCase::CaseSensitive);
+		return;
+	}
+	const int32 TokenLen = FCString::Strlen(Token);
+	int32 From = 0;
+	for (;;)
+	{
+		const int32 Pos = Text.Find(Token, ESearchCase::CaseSensitive, ESearchDir::FromStart, From);
+		if (Pos == INDEX_NONE) { break; }
+		if (Pos > 0 && Text[Pos - 1] == TEXT('"'))
+		{
+			Text = Text.Left(Pos) + Value + Text.RightChop(Pos + TokenLen);
+			From = Pos + Value.Len();
+			continue;
+		}
+		int32 End = Pos + TokenLen;
+		while (End < Text.Len() && !FChar::IsWhitespace(Text[End]) && Text[End] != TEXT('`') && Text[End] != TEXT('"') && Text[End] != TEXT('\''))
+		{
+			++End;
+		}
+		const FString Quoted = TEXT("\"") + Value + Text.Mid(Pos + TokenLen, End - Pos - TokenLen) + TEXT("\"");
+		Text = Text.Left(Pos) + Quoted + Text.RightChop(End);
+		From = Pos + Quoted.Len();
+	}
 }
 
 static void GenerateGameIQAgentConfig(const TArray<FString>& Args, FOutputDevice& Ar)
@@ -128,6 +197,13 @@ static void GenerateGameIQAgentConfig(const TArray<FString>& Args, FOutputDevice
 	const FString ProjectRoot = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
 	IFileManager& FileManager = IFileManager::Get();
 
+	// The sample names the plugin folder and the engine's Python as placeholders; the written guide
+	// carries this machine's real ones, so its commands run as written (issue #40).
+	const FString AgentPluginDir = GameIQAgentPluginDir(PluginDir, ProjectRoot);
+	const FString EnginePython = GameIQEnginePython();
+	ReplaceAgentGuideToken(SampleContent, TEXT("<plugin dir>"), AgentPluginDir);
+	ReplaceAgentGuideToken(SampleContent, TEXT("<engine python>"), EnginePython);
+
 	for (const TPair<FString, bool>& Target : Targets)
 	{
 		const FString& FileName = Target.Key;
@@ -141,7 +217,9 @@ static void GenerateGameIQAgentConfig(const TArray<FString>& Args, FOutputDevice
 		FString Body;
 		if (bUseImport)
 		{
-			Body = FString::Printf(TEXT("@%s\n"), *SamplePath);
+			// The imported sample keeps its placeholders: name their values beside the import.
+			Body = FString::Printf(TEXT("@%s\n\nIn that guide `<plugin dir>` is `%s` and `<engine python>` is `%s`.\n"),
+				*SamplePath, *AgentPluginDir, *EnginePython);
 		}
 		else
 		{
@@ -208,7 +286,8 @@ static void GenerateGameIQAgentConfig(const TArray<FString>& Args, FOutputDevice
 		Ar.Logf(TEXT("GameIQ.GenerateAgentConfig: added .gameiq/ to %s"), *FPaths::Combine(ProjectRoot, TEXT(".gitignore")));
 	}
 
-	Ar.Logf(TEXT("GameIQ.GenerateAgentConfig: done (source: %s)."), *SamplePath);
+	Ar.Logf(TEXT("GameIQ.GenerateAgentConfig: done (source: %s; plugin dir %s; engine Python %s)."),
+		*SamplePath, *AgentPluginDir, *EnginePython);
 }
 
 static FAutoConsoleCommandWithArgsAndOutputDevice GenerateAgentConfigCommand(

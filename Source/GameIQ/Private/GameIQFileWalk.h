@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
+#include "Interfaces/IPluginManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
@@ -30,6 +31,15 @@ namespace GameIQWalk
 	{
 		TArray<FString> Excludes;
 		Excludes.Add(TEXT("Plugins/GameIQ")); // ALWAYS_EXCLUDE
+		// The plugin's own folder whatever the clone named it (Plugins/UnrealGameIQ, issue #40).
+		if (const TSharedPtr<IPlugin> Self = IPluginManager::Get().FindPlugin(TEXT("GameIQ")))
+		{
+			const FString Own = RelPath(FPaths::ConvertRelativePathToFull(Root), FPaths::ConvertRelativePathToFull(Self->GetBaseDir()));
+			if (!Own.IsEmpty() && FPaths::IsRelative(Own) && !Own.StartsWith(TEXT("..")) && !Own.Equals(TEXT("Plugins/GameIQ"), ESearchCase::IgnoreCase))
+			{
+				Excludes.Add(Own);
+			}
+		}
 
 		FString Json;
 		if (FFileHelper::LoadFileToString(Json, *FPaths::Combine(Root, TEXT("gameiq.config.json"))))

@@ -55,7 +55,10 @@ cd <YourProject>/Plugins
 git clone https://github.com/kevinpbuckley/unrealgameiq.git GameIQ
 ```
 
-This produces the conventional `<YourProject>/Plugins/GameIQ/GameIQ.uplugin` layout. Enable
+This produces the conventional `<YourProject>/Plugins/GameIQ/GameIQ.uplugin` layout. A clone without
+the folder argument is named `Plugins/UnrealGameIQ`, which works just as well: below, `<plugin dir>` is
+whichever folder holds `GameIQ.uplugin`, and the agent guide `GameIQ.GenerateAgentConfig` writes has the
+real one filled in. Enable
 **Unreal Game IQ** in Edit → Plugins if needed, then build the editor target so
 `UnrealEditor-GameIQ.dll` is compiled. The plugin enables its dependencies (`SQLiteCore`,
 `ToolsetRegistry`, `EnhancedInput`). (Alternative: `pwsh scripts/deploy.ps1 -Project <path>`
@@ -66,7 +69,7 @@ copies the plugin payload into another project without its Git metadata or devel
 **Once, headless** (editor closed), from your project root:
 
 ```powershell
-pwsh Plugins/GameIQ/scripts/build-index.ps1 -Project .
+powershell -ExecutionPolicy Bypass -File <plugin dir>/scripts/build-index.ps1 -Project .
 ```
 
 The script finds the project's `*.uproject` (its name need not match the folder) and the engine from the
@@ -136,12 +139,21 @@ the injected `call_tool`: `await call_tool("GameIQ.GameIQService.Search", query=
 With the editor closed or held by someone else, the same queries run from the command line:
 
 ```powershell
-python Plugins/GameIQ/scripts/gameiq_query.py search "reload ammo" --kind blueprint
-python Plugins/GameIQ/scripts/gameiq_query.py references asset:/Game/Audio/VO_Line --direction in
-python Plugins/GameIQ/scripts/gameiq_query.py stats unused
-python Plugins/GameIQ/scripts/gameiq_query.py changes HEAD~3
-python Plugins/GameIQ/scripts/gameiq_query.py doctor
+<plugin dir>/scripts/gameiq_query.cmd search "reload ammo" --kind blueprint
+<plugin dir>/scripts/gameiq_query.cmd references asset:/Game/Audio/VO_Line --direction in
+<plugin dir>/scripts/gameiq_query.cmd stats unused
+<plugin dir>/scripts/gameiq_query.cmd changes HEAD~3
+<plugin dir>/scripts/gameiq_query.cmd doctor
 ```
+
+`<plugin dir>` is the plugin's folder from the project root (`Plugins/GameIQ`, `Plugins/UnrealGameIQ`, ...).
+`gameiq_query.cmd` (PowerShell, Git Bash; in cmd.exe write the path with backslashes) and
+`sh <plugin dir>/scripts/gameiq_query.sh` (Linux, macOS) find a Python 3.8+ by themselves: `GAMEIQ_PYTHON`,
+`python`, `python3`, `py -3`, then the Unreal Engine's bundled interpreter
+(`Engine/Binaries/ThirdParty/Python3/<platform>`; the engine is the one above the plugin, else the one the
+`.uproject`'s `EngineAssociation` names). With a Python on PATH, `python <plugin dir>/scripts/gameiq_query.py ...`
+is the same thing. A project that keeps the plugin as a nested clone usually git-ignores its folder, so
+`rg` skips it: use `rg --no-ignore <pattern> <plugin dir>`.
 Example: *"which meshes use this skeleton?"* → `References` with `EdgeType: "uses-skeleton"`, `Direction: "in"`.
 
 Use a context pack when an agent needs portable system or Blueprint context without repeated calls:
@@ -182,8 +194,7 @@ To keep the index focused on *your* game, add a `gameiq.config.json` at the proj
 ```
 
 Entries match a directory name (`VibeUE`), a project-relative path (`Plugins/VibeUE`), or a glob over
-either (`Docs/Archive*`, `*.bak.md`). Add `Plugins/GameIQ` (or all of `Plugins`) so Game IQ's own source
-stays out of your index. Every dot-directory (`.git`, `.claude`, `.vs`, …) and every linked git
+either (`Docs/Archive*`, `*.bak.md`). Game IQ's own folder is always left out, whatever it is named. Every dot-directory (`.git`, `.claude`, `.vs`, …) and every linked git
 worktree (a folder whose `.git` file points into `worktrees/`, i.e. a second copy of the project) is
 always skipped; submodules and nested clones are kept.
 You can also edit the list in the editor under **Project Settings → Plugins → Game IQ**.
