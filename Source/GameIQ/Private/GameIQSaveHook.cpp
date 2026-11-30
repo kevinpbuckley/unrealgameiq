@@ -7,6 +7,7 @@
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
+#include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "Engine/World.h"
 #include "DirectoryWatcherModule.h"
@@ -386,7 +387,7 @@ void UGameIQSaveHookSubsystem::CheckCppFreshness()
 			// An empty Stored (pre-fingerprint index) counts as stale: the reindex it triggers
 			// stamps the first fingerprint, so this self-heals one build later.
 			if (Current == Stored) { return; }
-			UE_LOG(LogGameIQHook, Display, TEXT("Game IQ: C++ sources changed since the last code extraction — reindexing code in the background."));
+			UE_LOG(LogGameIQHook, Display, TEXT("Game IQ: C++ sources changed since the last code extraction — queued background reindex."));
 			// Queued, not dropped, when another build holds the runner (a docs reindex used to make
 			// the C++ check give up until the next editor start).
 			This->QueueReindex(TEXT("GameIQCppBuild"));
@@ -418,9 +419,14 @@ bool UGameIQSaveHookSubsystem::PumpReindexQueue(float /*DeltaTime*/)
 		QueueHandle.Reset();
 		return false;
 	}
-	if (FGameIQBuildRunner::Get().IsBuilding()) { return true; } // try again next second
+	// Keep automatic reindexes queued until a requested or active play session has ended.
+	if ((GEditor && GEditor->IsPlaySessionInProgress()) || FGameIQBuildRunner::Get().IsBuilding()) { return true; }
 	const FString Run = QueuedRuns[0];
 	QueuedRuns.RemoveAt(0);
+	if (Run == TEXT("GameIQDocsBuild"))
+	{
+		LastDocsReindexStartedAt = FPlatformTime::Seconds();
+	}
 	const FText Label = Run == TEXT("GameIQDocsBuild")
 		? NSLOCTEXT("GameIQ", "AutoReindexDocsStarted", "Game IQ: design docs changed — reindexing documents in the background…")
 		: NSLOCTEXT("GameIQ", "AutoReindexCppStarted", "Game IQ: C++ changed — reindexing code in the background…");
@@ -432,7 +438,7 @@ bool UGameIQSaveHookSubsystem::PumpReindexQueue(float /*DeltaTime*/)
 
 void UGameIQSaveHookSubsystem::CheckDocsFreshness()
 {
-	if (bDocsCheckInFlight || !AutomationAllowed()) { return; }
+	if (bDocsCheckInFlight || QueuedRuns.Contains(TEXT("GameIQDocsBuild")) || !AutomationAllowed()) { return; }
 	if (!GetDefault<UGameIQSettings>()->bAutoReindexDocs) { return; }
 
 	const FString Root = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
@@ -453,8 +459,7 @@ void UGameIQSaveHookSubsystem::CheckDocsFreshness()
 			This->bDocsCheckInFlight = false;
 			// Empty Stored = an index from before docs fingerprints: reindex once, which stamps one.
 			if (Current == Stored) { return; }
-			UE_LOG(LogGameIQHook, Display, TEXT("Game IQ: design docs changed since the last docs extraction — reindexing documents in the background."));
-			This->LastDocsReindexQueuedAt = FPlatformTime::Seconds();
+			UE_LOG(LogGameIQHook, Display, TEXT("Game IQ: design docs changed since the last docs extraction — queued background reindex."));
 			This->QueueReindex(TEXT("GameIQDocsBuild"));
 		});
 	});
@@ -506,12 +511,12 @@ void UGameIQSaveHookSubsystem::OnDocsDirectoryChanged(const TArray<FFileChangeDa
 	// Debounce: an editor saving a doc fires several events, and an agent edits docs in bursts.
 	// Re-arm a 10 s timer on every doc event; the fingerprint check runs once things go quiet.
 	// A reindex is a whole UnrealEditor-Cmd process, so the timer also never fires sooner than
-	// the minimum interval after the previous automatic docs reindex.
+	// the minimum interval after the previous automatic docs reindex started.
 	float Delay = 10.0f;
-	if (LastDocsReindexQueuedAt > 0.0)
+	if (LastDocsReindexStartedAt > 0.0)
 	{
 		const double MinInterval = static_cast<double>(GetDefault<UGameIQSettings>()->AutoReindexDocsMinIntervalSeconds);
-		Delay = FMath::Max(Delay, static_cast<float>(MinInterval - (FPlatformTime::Seconds() - LastDocsReindexQueuedAt)));
+		Delay = FMath::Max(Delay, static_cast<float>(MinInterval - (FPlatformTime::Seconds() - LastDocsReindexStartedAt)));
 	}
 	if (DocsDebounceHandle.IsValid())
 	{

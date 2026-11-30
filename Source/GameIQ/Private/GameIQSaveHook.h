@@ -62,11 +62,11 @@ private:
 	FDelegateHandle DocsWatcherHandle;
 	FTSTicker::FDelegateHandle DocsDebounceHandle;
 	bool bDocsCheckInFlight = false;
-	/** FPlatformTime::Seconds() when the last automatic docs reindex was queued (0 = never). */
-	double LastDocsReindexQueuedAt = 0.0;
+	/** FPlatformTime::Seconds() when the last automatic docs reindex started (0 = never). */
+	double LastDocsReindexStartedAt = 0.0;
 
 	// ---- Background reindex queue: the build runner runs one commandlet at a time ----
-	/** Queue a GameIQCppBuild / GameIQDocsBuild run; it starts as soon as the runner is idle. */
+	/** Queue a GameIQCppBuild / GameIQDocsBuild run for when the runner is idle and play has stopped. */
 	void QueueReindex(const FString& RunArg);
 	bool PumpReindexQueue(float DeltaTime);
 	TArray<FString> QueuedRuns;
