@@ -177,7 +177,8 @@ changes = unreal.GameIQService.changes(snapshot_id, "current", "", "/Game/Combat
 ```
 
 Snapshots stay local under `.gameiq/snapshots`; `Changes` reports full counts, paging/truncation,
-timestamps, and semantic provenance. VibeUE's run journal can attach the snapshot id and change report.
+timestamps, and semantic provenance. Keep the snapshot id and change report with your record of the run
+(VibeUE's run journal on its UE 5.8 branch; the journal was removed in 5.9).
 
 Snapshots are also tied to git: every manifest records `gitHead`/`gitBranch`, and while the editor is open
 it snapshots the index each time HEAD moves (Project Settings ▸ Plugins ▸ Game IQ ▸ Snapshot Per Commit;
