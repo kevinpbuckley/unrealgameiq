@@ -1,6 +1,7 @@
 // Copyright Buckley Builds LLC. All Rights Reserved.
 
 #include "GameIQAssetCommandlet.h"
+#include "GameIQActorMaterials.h"
 
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/ARFilter.h"
@@ -479,6 +480,12 @@ namespace
 			if (Prop->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated)) { continue; }
 			if (!Prop->HasAnyPropertyFlags(CPF_Edit)) { continue; } // only user-facing settings
 			if (Skip.Contains(Prop->GetName())) { continue; }
+			// Materials set on a mesh component are linked by ActorMaterials (as uses-material) for every
+			// component; reflecting them here too would add a second, first-component-only edge.
+			if (Struct->IsChildOf(UMeshComponent::StaticClass()) && Prop->GetFName() == TEXT("OverlayMaterial"))
+			{
+				continue;
+			}
 
 			const void* Val = Prop->ContainerPtrToValuePtr<void>(Container);
 			const void* Def = Default ? Prop->ContainerPtrToValuePtr<void>(Default) : nullptr;
@@ -567,6 +574,47 @@ namespace
 			return TEXT("engine defaults");
 		}
 		return FString::Join(Lines, TEXT(" "));
+	}
+
+	/**
+	 * Materials the actor sets on its own mesh components (slot overrides, overlays): one `uses-material`
+	 * edge actor -> material per distinct project material (`via` material-override / overlay-material),
+	 * so "what uses this material" names the actor, also in World Partition levels whose actor packages
+	 * the registry pass skips. Listed in the detail as `materials` (component, slot, kind, material).
+	 * Returns `materials=A,B` for the searchable chunk, or empty.
+	 */
+	bool IsLinkableMaterial(const UMaterialInterface* Mat) { return Mat->IsAsset() && IsProjectObject(Mat); }
+
+	FString ActorMaterials(FOut& O, const AActor* Actor, const FString& ActorId, TSharedRef<FJsonObject>& OutJson)
+	{
+		const TArray<GameIQActorMaterials::FEntry> Found = GameIQActorMaterials::Collect(Actor, IsLinkableMaterial);
+		if (Found.Num() == 0) { return FString(); }
+
+		constexpr int32 MaxListed = 32; // detail rows; edges are per distinct material and never capped
+		TArray<TSharedPtr<FJsonValue>> Rows;
+		TSet<FString> Linked; // target ids: one edge per material, first kind wins
+		TArray<FString> Names;
+		for (const GameIQActorMaterials::FEntry& E : Found)
+		{
+			if (Rows.Num() < MaxListed)
+			{
+				TSharedRef<FJsonObject> Row = MakeShared<FJsonObject>();
+				Row->SetStringField(TEXT("component"), E.Component);
+				Row->SetStringField(TEXT("kind"), E.Kind);
+				if (E.Slot != INDEX_NONE) { Row->SetNumberField(TEXT("slot"), E.Slot); }
+				Row->SetStringField(TEXT("material"), E.Material->GetName());
+				Rows.Add(MakeShared<FJsonValueObject>(Row));
+			}
+			const FString MatId = AssetIdOf(E.Material);
+			if (Linked.Contains(MatId)) { continue; }
+			Linked.Add(MatId);
+			if (Names.Num() < MaxListed) { Names.Add(E.Material->GetName()); }
+			O.Edges.Add(MakeShared<FJsonValueObject>(
+				GameIQ::MakeEdge(ActorId, MatId, TEXT("uses-material"), E.Kind)));
+		}
+		OutJson->SetArrayField(TEXT("materials"), Rows);
+		if (Found.Num() > Rows.Num()) { OutJson->SetNumberField(TEXT("materialsTotal"), Found.Num()); }
+		return FString::Printf(TEXT("materials=%s"), *FString::Join(Names, TEXT(",")));
 	}
 
 	/** Type-specific one-line detail for a placed actor (lights, static meshes), for the searchable chunk. */
@@ -710,7 +758,19 @@ namespace
 			TSharedRef<FJsonObject> D = MakeShared<FJsonObject>();
 			D->SetStringField(TEXT("class"), ClassName);
 			D->SetStringField(TEXT("location"), Actor->GetActorLocation().ToString());
-			const FString Detail = ActorDetail(O, Actor, ActorId, D);
+			FString Detail = ActorDetail(O, Actor, ActorId, D);
+			const FString Materials = ActorMaterials(O, Actor, ActorId, D);
+			if (!Materials.IsEmpty())
+			{
+				// GenericActorDetail cannot see these (it skips arrays): not "engine defaults" after all.
+				bool bDefaults = false;
+				if (D->TryGetBoolField(TEXT("usesEngineDefaults"), bDefaults) && bDefaults)
+				{
+					D->RemoveField(TEXT("usesEngineDefaults"));
+					Detail.Reset();
+				}
+				Detail = Detail.IsEmpty() ? Materials : Detail + TEXT(" ") + Materials;
+			}
 
 			O.Entities.Add(MakeShared<FJsonValueObject>(GameIQ::MakeEntity(
 				ActorId, TEXT("level-actor"), ActorLabel, Name, TEXT("asset"), Id,
@@ -741,6 +801,7 @@ namespace
 			return NA != NB ? NA < NB : A < B;
 		});
 		int32 Listed = 0;
+		TSet<const AActor*> Emitted;
 		for (int32 Rank = 0; Listed < MaxActorEntitiesPerLevel; ++Rank)
 		{
 			bool bAnyThisRank = false;
@@ -750,9 +811,41 @@ namespace
 				if (!Bucket.IsValidIndex(Rank)) { continue; }
 				bAnyThisRank = true;
 				EmitActor(Bucket[Rank], ClassName);
+				Emitted.Add(Bucket[Rank]);
 				if (++Listed >= MaxActorEntitiesPerLevel) { break; }
 			}
 			if (!bAnyThisRank) { break; }
+		}
+
+		// Actors past the cap get no entity, but the materials they set must not lose their user: in a
+		// World Partition level nothing else (the registry pass skips actor packages) would name one.
+		// Link the level instead, once per material, `via` unlisted-actor.
+		if (Emitted.Num() < Total - SkippedInfra)
+		{
+			// Each material is checked once, however many unlisted actors share it.
+			TSet<const UMaterialInterface*> Checked;
+			auto FirstSight = [&Checked](const UMaterialInterface* Mat)
+			{
+				bool bSeen = false;
+				Checked.Add(Mat, &bSeen);
+				return !bSeen && IsLinkableMaterial(Mat);
+			};
+			TSet<FString> LevelLinked;
+			for (const TPair<FString, TArray<const AActor*>>& P : ByClass)
+			{
+				for (const AActor* Actor : P.Value)
+				{
+					if (Emitted.Contains(Actor)) { continue; }
+					for (const GameIQActorMaterials::FEntry& E : GameIQActorMaterials::Collect(Actor, FirstSight))
+					{
+						const FString MatId = AssetIdOf(E.Material);
+						if (LevelLinked.Contains(MatId)) { continue; }
+						LevelLinked.Add(MatId);
+						O.Edges.Add(MakeShared<FJsonValueObject>(
+							GameIQ::MakeEdge(Id, MatId, TEXT("uses-material"), TEXT("unlisted-actor"))));
+					}
+				}
+			}
 		}
 
 		// Dedicated lighting/environment line so "how does lighting work in this map" resolves from
