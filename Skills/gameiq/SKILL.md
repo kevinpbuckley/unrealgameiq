@@ -119,7 +119,10 @@ Never `grep -a` the database file. The project may git-ignore the plugin folder 
   `config-section`, `plugin`, `document`, `doc-section`, `image`. A wrong kind filter returns an
   empty list: pass `""` when unsure.
 - Edge types: `depends-on` (registry), `references` (`attrs.via` = property or column),
-  `uses-material`, `uses-texture`, `uses-skeleton`, `placed-in-level`, `instance-of`, `inherits`,
+  `uses-material` (a mesh's own slots; from a `level-actor`, a material the actor sets on its mesh
+  components, `attrs.via` = `material-override` / `overlay-material`; from a level, the same for
+  actors past the per-level actor cap, `via` = `unlisted-actor`), `uses-texture`, `uses-skeleton`,
+  `placed-in-level`, `instance-of`, `inherits`,
   `implements`, `calls`, `binds-input`, `loads-by-path` (C++ `/Game/...` literal; patterns such as
   `asset-pattern:/Game/Anim/A_Idle_*` come from `%s` format strings and folder literals),
   `plays-anim` / `plays-audio` / `plays-sequence` (Level Sequences; `attrs.sections` = binding, start

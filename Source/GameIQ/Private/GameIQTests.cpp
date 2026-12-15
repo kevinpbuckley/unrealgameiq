@@ -2,6 +2,11 @@
 
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "GameIQActorMaterials.h"
+#include "Materials/MaterialInstanceConstant.h"
 #include "GameIQCppParse.h"
 #include "GameIQDocText.h"
 #include "GameIQFileWalk.h"
@@ -1391,6 +1396,100 @@ bool FGameIQSnapshotGitTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("changes by ISO time"), ByTime.IsValid() && ByTime->Type == EJson::Object);
 
 	GameIQSnapshots::Remove(SnapId);
+	return true;
+}
+
+/** Materials a placed actor sets on its own mesh components (slot overrides, overlays) are what the
+ *  level recipe links the actor to: listed per component (sorted by name) and slot, null slots and the
+ *  mesh asset's own defaults (materials, slot overlays) skipped, and only what the scope rule keeps. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGameIQActorMaterialsTest, "GameIQ.Assets.ActorMaterialOverrides",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FGameIQActorMaterialsTest::RunTest(const FString& Parameters)
+{
+	UPackage* Pkg = GetTransientPackage();
+	auto NewMat = [Pkg](const TCHAR* Name)
+	{
+		return NewObject<UMaterialInstanceConstant>(Pkg, MakeUniqueObjectName(
+			Pkg, UMaterialInstanceConstant::StaticClass(), FName(Name)));
+	};
+	UMaterialInstanceConstant* A = NewMat(TEXT("MI_TestA"));
+	UMaterialInstanceConstant* B = NewMat(TEXT("MI_TestB"));
+	UMaterialInstanceConstant* C = NewMat(TEXT("MI_TestOverlay"));
+	UMaterialInstanceConstant* D = NewMat(TEXT("MI_TestSecond"));
+	UMaterialInstanceConstant* E = NewMat(TEXT("MI_TestSlotOverlay"));
+	UMaterialInstanceConstant* MeshMat = NewMat(TEXT("MI_TestMeshDefault"));
+	UMaterialInstanceConstant* MeshOverlay = NewMat(TEXT("MI_TestMeshSlotOverlay"));
+
+	// A mesh with two slots and its own defaults: a material on slot 0, a slot overlay on slot 1.
+	UStaticMesh* Mesh = NewObject<UStaticMesh>(Pkg,
+		MakeUniqueObjectName(Pkg, UStaticMesh::StaticClass(), TEXT("SM_GameIQTest")));
+	Mesh->GetStaticMaterials().Add(FStaticMaterial(MeshMat, TEXT("Slot0")));
+	FStaticMaterial Slot1(nullptr, TEXT("Slot1"));
+	Slot1.OverlayMaterialInterface = MeshOverlay;
+	Mesh->GetStaticMaterials().Add(Slot1);
+
+	// No world needed: the actor's default mesh component and one added component are owned components.
+	AStaticMeshActor* Actor = NewObject<AStaticMeshActor>(Pkg,
+		MakeUniqueObjectName(Pkg, AStaticMeshActor::StaticClass(), TEXT("SMA_GameIQTest")));
+	UStaticMeshComponent* First = Actor->GetStaticMeshComponent();
+	UStaticMeshComponent* Second = NewObject<UStaticMeshComponent>(Actor, TEXT("SecondMesh"));
+	ON_SCOPE_EXIT
+	{
+		for (UObject* Obj : TArray<UObject*>{ First, Second, Actor, Mesh, A, B, C, D, E, MeshMat, MeshOverlay })
+		{
+			if (Obj) { Obj->MarkAsGarbage(); }
+		}
+	};
+	if (!TestNotNull(TEXT("default mesh component"), First)) { return false; }
+	First->SetStaticMesh(Mesh);
+	TArray<TObjectPtr<UMaterialInterface>> Merged;
+	First->GetMaterialSlotsOverlayMaterial(Merged);
+	TestTrue(TEXT("the engine's merged getter sees the mesh's slot overlay (the trap Collect avoids)"),
+		Merged.IsValidIndex(1) && Merged[1] == MeshOverlay);
+
+	auto Rows = [](const TArray<GameIQActorMaterials::FEntry>& Found)
+	{
+		TArray<FString> Out;
+		for (const GameIQActorMaterials::FEntry& Entry : Found)
+		{
+			Out.Add(FString::Printf(TEXT("%s|%s|%d|%s"), *Entry.Component, Entry.Kind, Entry.Slot,
+				*Entry.Material->GetName()));
+		}
+		return FString::Join(Out, TEXT(" ; "));
+	};
+	auto KeepAll = [](const UMaterialInterface*) { return true; };
+
+	TestEqual(TEXT("the mesh's own material and slot overlay are not the actor's"),
+		Rows(GameIQActorMaterials::Collect(Actor, KeepAll)), FString());
+
+	First->SetMaterial(0, A);
+	First->SetMaterial(2, B); // past the mesh's 2 slots (the array grows); slot 1 stays null: not listed
+	First->SetOverlayMaterial(C);
+	First->SetOverlayMaterial(E, true, 0);
+	Second->SetMaterial(0, D);
+	const FString F = First->GetName();
+	TestTrue(TEXT("the added component sorts before the default one (the expected order below)"),
+		FString(TEXT("SecondMesh")) < F);
+	const TArray<FString> Expected = {
+		TEXT("SecondMesh|material-override|0|") + D->GetName(),
+		F + TEXT("|material-override|0|") + A->GetName(),
+		F + TEXT("|material-override|2|") + B->GetName(),
+		F + TEXT("|overlay-material|-1|") + C->GetName(),
+		F + TEXT("|overlay-material|0|") + E->GetName(),
+	};
+	TestEqual(TEXT("overrides, overlay and slot overlay per component (by name) and slot"),
+		Rows(GameIQActorMaterials::Collect(Actor, KeepAll)), FString::Join(Expected, TEXT(" ; ")));
+
+	First->SetOverlayMaterial(nullptr, true, 0);
+	TestEqual(TEXT("a cleared slot overlay is gone"), Rows(GameIQActorMaterials::Collect(Actor, KeepAll)),
+		FString::Join(TArray<FString>{ Expected[0], Expected[1], Expected[2], Expected[3] }, TEXT(" ; ")));
+
+	TestEqual(TEXT("the scope rule drops what it refuses"),
+		Rows(GameIQActorMaterials::Collect(Actor, [B, D](const UMaterialInterface* Mat) { return Mat != B && Mat != D; })),
+		FString::Join(TArray<FString>{ Expected[1], Expected[3] }, TEXT(" ; ")));
+
+	TestEqual(TEXT("a null actor lists none"),
+		GameIQActorMaterials::Collect(static_cast<const AActor*>(nullptr), KeepAll).Num(), 0);
 	return true;
 }
 
